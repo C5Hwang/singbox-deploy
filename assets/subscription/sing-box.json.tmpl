@@ -178,6 +178,12 @@
     },
     {
       "type": "selector",
+      "tag": "加密货币",
+      "outbounds": ["🚀 手动切换", "♻️ 自动选择"{{- range .Countries }}, {{ .Tag | json }}{{- end }}, "DIRECT"],
+      "default": "🚀 手动切换"
+    },
+    {
+      "type": "selector",
       "tag": "Gits",
       "outbounds": ["🚀 手动切换", "♻️ 自动选择"{{- range .Countries }}, {{ .Tag | json }}{{- end }}, "DIRECT"],
       "default": "🚀 手动切换"
@@ -237,6 +243,7 @@
       {"type": "remote", "tag": "Private", "format": "binary", "url": "https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version2/private.srs", "update_interval": "24h", "download_detour": "DIRECT"},
       {"type": "remote", "tag": "AI", "format": "binary", "url": "https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version2/ai.srs", "update_interval": "24h", "download_detour": "DIRECT"},
       {"type": "remote", "tag": "PayPal", "format": "binary", "url": "https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version2/paypal.srs", "update_interval": "24h", "download_detour": "DIRECT"},
+      {"type": "remote", "tag": "Crypto", "format": "binary", "url": "https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version2/crypto.srs", "update_interval": "24h", "download_detour": "DIRECT"},
       {"type": "remote", "tag": "Spotify", "format": "binary", "url": "https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version2/spotify.srs", "update_interval": "24h", "download_detour": "DIRECT"},
       {"type": "remote", "tag": "Games", "format": "binary", "url": "https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version2/games.srs", "update_interval": "24h", "download_detour": "DIRECT"},
       {"type": "remote", "tag": "HBO", "format": "binary", "url": "https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version2/hbo.srs", "update_interval": "24h", "download_detour": "DIRECT"},
@@ -265,6 +272,7 @@
       {"rule_set": "Private", "outbound": "DIRECT"},
       {"rule_set": ["AI"], "outbound": "AI服务"},
       {"rule_set": "PayPal", "outbound": "PayPal"},
+      {"rule_set": "Crypto", "outbound": "加密货币"},
       {"rule_set": "Spotify", "outbound": "Spotify"},
       {"rule_set": "Games", "outbound": "游戏平台"},
       {"domain_suffix": ["kobo.com", "kobobooks.com", "koboepubs.com"], "domain": "kbimages1-a.akamaihd.net", "outbound": "Kobo"},

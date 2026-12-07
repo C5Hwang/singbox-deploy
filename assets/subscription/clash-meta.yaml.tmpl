@@ -172,6 +172,15 @@ proxy-groups:
 {{- range .Countries }}
       - {{ .Tag }}
 {{- end }}
+  - name: 加密货币
+    type: select
+    proxies:
+      - 🚀 手动切换
+      - ♻️ 自动选择
+{{- range .Countries }}
+      - {{ .Tag }}
+{{- end }}
+      - DIRECT
   - name: Gits
     type: select
     proxies:
@@ -341,6 +350,14 @@ rule-providers:
     url: https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/meta/paypal.list
     path: ./ruleset/paypal.list
     interval: 86400
+  Crypto:
+    type: http
+    behavior: classical
+    format: text
+    proxy: DIRECT
+    url: https://fastly.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/meta/crypto.list
+    path: ./ruleset/crypto.list
+    interval: 86400
   Google:
     type: http
     behavior: classical
@@ -433,6 +450,7 @@ rules:
   - RULE-SET,Private,DIRECT
   - RULE-SET,AI,AI服务
   - RULE-SET,PayPal,PayPal
+  - RULE-SET,Crypto,加密货币
   - RULE-SET,Spotify,Spotify
   - RULE-SET,Games,游戏平台
   - DOMAIN-SUFFIX,kobo.com,Kobo
