@@ -281,8 +281,7 @@ function statusLabel(node: RelayNode): string {
        empty one means the relays exist but none of them has reported a round —
        most often because the relay's own monitor is switched off. -->
   <p v-if="relays.length === 0 && !pending" class="no-data">
-    No relay is reporting yet. A relay measures the route to each landing node it forwards to, and its readings appear
-    here once its monitor has run a round.
+    No relay is reporting yet.
   </p>
 
   <div v-if="relays.length || pending" class="scale">

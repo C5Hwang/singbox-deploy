@@ -46,8 +46,7 @@ func TestCoreManagementShowsFleetAndRunsCoordinatedChange(t *testing.T) {
 	cm.phase = corePhaseConfirm
 	confirm := cm.View()
 	for _, want := range []string{
-		"v1.12.4", "Hub + 2 installed Spoke(s)", "then the Hub",
-		"rolled back to its previous version",
+		"v1.12.4", "Hub + 2 installed Spoke(s)",
 		"Change sing-box version",
 	} {
 		if !strings.Contains(confirm, want) {

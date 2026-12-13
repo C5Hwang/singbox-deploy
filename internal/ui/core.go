@@ -463,11 +463,8 @@ func (cm *coreManager) confirmView() string {
 			summaryRow("Scope", fmt.Sprintf("Hub + %d installed Spoke(s)", cm.installedSpokeCount())),
 		)
 	}
-	rows = append(rows, summaryBlank())
-	if cm.isReplaceAction() {
-		rows = append(rows, summaryText("Spokes are upgraded and verified first, then the Hub. If any node fails, every changed node is rolled back to its previous version."))
-	} else {
-		rows = append(rows, summaryText("Runs systemctl "+cm.systemctlAction()+" sing-box.service."))
+	if !cm.isReplaceAction() {
+		rows = append(rows, summaryBlank(), summaryText("Runs systemctl "+cm.systemctlAction()+" sing-box.service."))
 	}
 	return flowTitle.Render(titleCore+" · Confirm") + "\n\n" + renderSummary(rows)
 }

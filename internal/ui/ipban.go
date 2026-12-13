@@ -297,8 +297,7 @@ func (m *ipBanManager) beginForm(withAddress bool, selected []string) {
 		multi:   true,
 		// The ticked boxes already show the current list.
 		hideDefault: true,
-		note: "Only proxy ports are blocked; the cover site and subscription stay reachable.\n" +
-			"A node behind a relay is blocked through that relay too, while the relay itself stays usable unless ticked.",
+		note:        "The nodes that refuse connections from this address.",
 	})
 	m.form.begin(fields, nil, m.validateField)
 	m.phase = ipBanPhaseForm

@@ -52,7 +52,7 @@ function rowPackage(row: UsageRow): number {
 // configured one plus this cycle's package.
 function packageTitle(row: UsageRow): string {
   const pkg = rowPackage(row);
-  return `Limit ${formatBytes(row.limit - pkg)} + ${formatBytes(pkg)} traffic package = ${formatBytes(row.limit)} this cycle. The package expires at the next reset.`;
+  return `Limit ${formatBytes(row.limit - pkg)} + ${formatBytes(pkg)} traffic package = ${formatBytes(row.limit)} this cycle`;
 }
 
 function percentsForSource(source: SourceSummary) {

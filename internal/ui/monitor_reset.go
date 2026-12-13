@@ -60,9 +60,9 @@ func (tm *monitorManager) resetScope() (monitor.ResetScope, bool) {
 }
 
 func (tm *monitorManager) resetTargetField() []field {
-	note := "Clears the recorded per-address traffic on the chosen nodes: what they served directly and what they relayed."
+	note := "Clears the recorded per-address traffic on the chosen nodes."
 	if tm.action == monitorActionResetLatency {
-		note = "Clears the recorded carrier probe history on the chosen nodes. Relay link probes are cleared under Relay."
+		note = "Clears the recorded carrier probe history on the chosen nodes."
 	}
 	return []field{{
 		key:     resetTargetKey,

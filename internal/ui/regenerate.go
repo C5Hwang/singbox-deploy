@@ -301,9 +301,6 @@ func (rm *regenerateManager) confirmView() string {
 			rows = append(rows, summaryIndentedText(2, t.label))
 		}
 	}
-	rows = append(rows, summaryBlank(),
-		summaryText("sing-box only switches after `sing-box check` accepts the new config,"),
-		summaryText("and a failure on one node does not stop the others."))
 	return flowTitle.Render("Regenerate node configs · Confirm") + "\n\n" + renderSummary(rows)
 }
 

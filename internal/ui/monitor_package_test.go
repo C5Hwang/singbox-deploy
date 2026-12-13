@@ -181,7 +181,7 @@ func TestMonitorPackageGrantReachesTheHubStoreAndTheSpokeAgent(t *testing.T) {
 		t.Fatalf("phase after the form = %d (%s)", tm.phase, tm.parameterForm.fieldErr)
 	}
 	confirm := tm.View()
-	for _, want := range []string{"total 100 GB", "Nodes:", "Hub", "Tokyo", "current cycle", "expires at the next reset"} {
+	for _, want := range []string{"total 100 GB", "Nodes:", "Hub", "Tokyo", "current cycle"} {
 		if !strings.Contains(confirm, want) {
 			t.Fatalf("confirmation missing %q:\n%s", want, confirm)
 		}

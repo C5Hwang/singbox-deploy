@@ -831,7 +831,7 @@ func (rm *relayManager) View() string {
 	case relayPhaseLanding:
 		return rm.pickerView("Relay · Landing node", rm.landingPrompt())
 	case relayPhaseRelay:
-		return rm.pickerView("Relay · Relay node", "Choose the node that forwards to it. Its traffic is passed through untouched, so the landing node still terminates TLS.")
+		return rm.pickerView("Relay · Relay node", "Choose the node that forwards to it.")
 	case relayPhaseRatio:
 		view := rm.form.View("Relay · Traffic ratio")
 		if rm.fieldErr != "" {
@@ -877,11 +877,11 @@ func (rm *relayManager) failureTitle() string {
 func (rm *relayManager) landingPrompt() string {
 	switch rm.action {
 	case relayActionAdd:
-		return "Choose the node to be fronted. Its subscription entries will point at the relay you pick next."
+		return "Choose the node to be fronted."
 	case relayActionRemove:
-		return "Choose the node to stop fronting. Its subscription entries go back to its own address."
+		return "Choose the node to stop fronting."
 	case relayActionResetLatency:
-		return "Choose the fronted nodes whose latency history you want to clear. Only the picked links' probes on their relays are deleted."
+		return "Choose the fronted nodes whose latency history you want to clear."
 	default:
 		return "Choose the node whose relay you want to change."
 	}
@@ -908,7 +908,7 @@ func (rm *relayManager) menuView() string {
 func (rm *relayManager) linkRows() []summaryLine {
 	var rows []summaryLine
 	if len(rm.links) == 0 {
-		rows = append(rows, summaryText("No node is relayed. Every node is reached at its own address."))
+		rows = append(rows, summaryText("No node is relayed."))
 	}
 	for _, link := range rm.links {
 		rows = append(rows, summaryRow(rm.nodeName(link.LandingID),
@@ -978,12 +978,7 @@ func (rm *relayManager) summaryRows() []summaryLine {
 	}
 	rows := []summaryLine{summaryRow("Landing node", rm.nodeName(rm.landingID))}
 	if rm.action == relayActionRemove {
-		rows = append(rows,
-			summaryRow("Relay", rm.nodeName(rm.previousRelayID)+" (removed)"),
-			summaryBlank(),
-			summaryText("Its subscription entries go back to its own address. The node keeps its name, so a client only has to refetch."),
-		)
-		return rows
+		return append(rows, summaryRow("Relay", rm.nodeName(rm.previousRelayID)+" (removed)"))
 	}
 	rows = append(rows, summaryRow("Relay", rm.nodeName(rm.relayID)))
 	if rm.previousRelayID != "" && rm.previousRelayID != rm.relayID {
@@ -1029,7 +1024,7 @@ func (rm *relayManager) resetSummaryRows() []summaryLine {
 	}
 	return append(rows,
 		summaryBlank(),
-		summaryText("Deletes each picked link's recorded probes on the relay that carries it. Probing continues, so the chart refills from now on. The forwarding is untouched, and no other link or carrier probe is affected. This cannot be undone."),
+		summaryText("Deletes each picked link's recorded probes. This cannot be undone."),
 	)
 }
 

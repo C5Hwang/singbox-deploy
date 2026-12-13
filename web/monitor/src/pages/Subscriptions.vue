@@ -419,7 +419,6 @@ onUnmounted(() => {
             </svg>
           </span>
           <p class="empty-text">{{ waitingOn }}</p>
-          <p class="empty-sub">Links are built in this browser. The salt never leaves it.</p>
         </div>
 
         <TransitionGroup v-else key="list" tag="ul" name="row" class="link-list" :class="{ pending: sealing }" :aria-busy="sealing" appear>
@@ -576,7 +575,6 @@ onUnmounted(() => {
 }
 .empty-icon svg { width: 20px; height: 20px; }
 .empty-text { margin: 14px 0 0; color: var(--text); font-size: 13.5px; font-weight: 650; }
-.empty-sub { margin: 4px 0 0; color: var(--faint); font-size: 12px; }
 
 .link-list { position: relative; margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 /* While a new auth key is sealed the rows still show the links before it,
