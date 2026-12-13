@@ -55,7 +55,7 @@ directory before the hub is built.
 
 ### Requirements
 
-- Go 1.26.11 or newer.
+- Go 1.26.12 or newer.
 - Node.js 22 or newer.
 - pnpm 9 or newer.
 
