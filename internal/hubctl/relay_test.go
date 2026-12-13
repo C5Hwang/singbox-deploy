@@ -291,6 +291,59 @@ func TestRelayTopologyKeepsAStoodDownLink(t *testing.T) {
 	}
 }
 
+// A relay at its relay traffic ratio stands every link it carries down, and the
+// page is told both that it did and the ratio it did it at. The ratio travels on
+// a standing link too, which is what lets the page show it before it bites.
+func TestRelayTopologyReportsTheRelayTrafficRatio(t *testing.T) {
+	layout, _ := relayTestHub(t)
+	for _, node := range []nodes.Node{
+		{ID: "aa11", Alias: "tokyo", Domain: "relay.example.com", WGIP: "10.90.0.2", Token: "tok", AgentPort: 19091, Installed: true},
+		{
+			ID: "bb22", Alias: "osaka", Domain: "landing.example.com", WGIP: "10.90.0.3", Token: "tok", AgentPort: 19092, Installed: true,
+			EnabledProtocols: []string{string(config.ProtocolAnyTLS)}, AnyTLSPort: 31001,
+		},
+	} {
+		if err := nodes.Add(layout, node); err != nil {
+			t.Fatalf("register node: %v", err)
+		}
+	}
+	if err := relaylinks.Set(layout, relaylinks.Link{
+		LandingID: "bb22", RelayID: "aa11",
+		Forwards: []relaylinks.Forward{{Protocol: config.ProtocolAnyTLS, Network: "tcp", RelayPort: 34567}},
+	}); err != nil {
+		t.Fatalf("set link: %v", err)
+	}
+	read := func() monitor.RelayLink {
+		t.Helper()
+		topology, err := (&Controller{Layout: layout}).RelayTopology()
+		if err != nil {
+			t.Fatalf("RelayTopology: %v", err)
+		}
+		if len(topology) != 1 {
+			t.Fatalf("topology = %#v, want the one link", topology)
+		}
+		return topology[0]
+	}
+
+	writeSpokeUsage(t, layout, monitor.SourceSummary{ID: "aa11", TotalLimitBytes: 100, TotalUsedBytes: 85, TotalRemainingBytes: 15})
+	if link := read(); !link.Forwarding || link.TrafficRatio != relaylinks.DefaultTrafficRatio {
+		t.Fatalf("link = %#v, want it forwarding under the default ratio", link)
+	}
+
+	if err := relaylinks.SetTrafficRatio(layout, []string{"aa11"}, 80); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	link := read()
+	if link.Forwarding || link.TrafficRatio != 80 || link.Reason != "relay reached its 80% relay traffic ratio" {
+		t.Fatalf("link = %#v, want it stood down by the ratio", link)
+	}
+
+	writeSpokeUsage(t, layout, monitor.SourceSummary{ID: "aa11", TotalLimitBytes: 100, TotalUsedBytes: 40, TotalRemainingBytes: 60})
+	if link := read(); !link.Forwarding || link.TrafficRatio != 80 || link.Reason != "" {
+		t.Fatalf("link = %#v, want it forwarding with its ratio shown", link)
+	}
+}
+
 // The hub is its own monitor's "local" source, so a link it relays for has to be
 // attributed to that ID rather than to the registry's name for it, or the page
 // would ask a source that does not exist.

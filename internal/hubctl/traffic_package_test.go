@@ -131,7 +131,7 @@ func TestGrantTrafficPackageUsesTheAgentAndLeavesTheRegistryAlone(t *testing.T) 
 
 // The hub's own relay availability reads the package it was granted: a hub
 // that ran out of traffic carries relayed traffic again once topped up.
-func TestRelayAvailableHonoursTheHubTrafficPackage(t *testing.T) {
+func TestRelayStandingHonoursTheHubTrafficPackage(t *testing.T) {
 	layout, cfg := relayTestHub(t)
 	cfg.DeployMonitor = true
 	cfg.MonitorAlias = "HUB"
@@ -154,22 +154,45 @@ func TestRelayAvailableHonoursTheHubTrafficPackage(t *testing.T) {
 	store.Close()
 	writeSpokeUsage(t, layout)
 
-	available, err := (&Controller{Layout: layout}).RelayAvailable()
+	standing, err := (&Controller{Layout: layout}).RelayStanding()
 	if err != nil {
-		t.Fatalf("RelayAvailable: %v", err)
+		t.Fatalf("RelayStanding: %v", err)
 	}
-	if available(relaylinks.HubNodeID) {
+	if standing.Relaying(relaylinks.HubNodeID) || standing.Serving(relaylinks.HubNodeID) {
 		t.Fatal("a hub at 120 of 100 must not carry relayed traffic")
 	}
 
 	if _, err := monitor.AddTrafficPackage(layout, 1, 0, now, monitor.TrafficPackage{TotalBytes: 50}); err != nil {
 		t.Fatalf("AddTrafficPackage: %v", err)
 	}
-	available, err = (&Controller{Layout: layout}).RelayAvailable()
+	standing, err = (&Controller{Layout: layout}).RelayStanding()
 	if err != nil {
-		t.Fatalf("RelayAvailable after grant: %v", err)
+		t.Fatalf("RelayStanding after grant: %v", err)
 	}
-	if !available(relaylinks.HubNodeID) {
+	if !standing.Relaying(relaylinks.HubNodeID) {
 		t.Fatal("a package that covers the overrun must make the hub available again")
+	}
+
+	// 120 of 150 is 80%: with a ratio of 80 the same package brings the hub
+	// back into service but not back to relaying, and a larger one does both.
+	if err := relaylinks.SetTrafficRatio(layout, []string{relaylinks.HubNodeID}, 80); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	standing, err = (&Controller{Layout: layout}).RelayStanding()
+	if err != nil {
+		t.Fatalf("RelayStanding with a ratio: %v", err)
+	}
+	if !standing.Serving(relaylinks.HubNodeID) || !standing.Capped(relaylinks.HubNodeID) || standing.Relaying(relaylinks.HubNodeID) {
+		t.Fatal("a hub at exactly its relay traffic ratio serves its own clients but stops relaying")
+	}
+	if _, err := monitor.AddTrafficPackage(layout, 1, 0, now, monitor.TrafficPackage{TotalBytes: 50}); err != nil {
+		t.Fatalf("AddTrafficPackage: %v", err)
+	}
+	standing, err = (&Controller{Layout: layout}).RelayStanding()
+	if err != nil {
+		t.Fatalf("RelayStanding after the second grant: %v", err)
+	}
+	if !standing.Relaying(relaylinks.HubNodeID) {
+		t.Fatal("120 of 200 is under a ratio of 80, so the hub should relay again")
 	}
 }

@@ -250,7 +250,8 @@ func TestRelayMenuHidesChangeAndRemoveWithoutLinks(t *testing.T) {
 		relayEndpoint("aa11", "tokyo", "tokyo.example.com", 41234),
 	})
 	rm := newRelayManager()
-	if labels := relayActionLabels(rm); len(labels) != 1 || labels[0] != "Add relay" {
+	// The ratio is a node's own setting, so it is offered before anything relays.
+	if labels := relayActionLabels(rm); strings.Join(labels, ",") != "Add relay,Relay traffic ratio" {
 		t.Fatalf("actions = %v", labels)
 	}
 	if !strings.Contains(rm.View(), "No node is relayed") {
@@ -269,4 +270,140 @@ func waitForRelayRun(t *testing.T, rm *relayManager) {
 		}
 	}
 	t.Fatal("relay run never completed")
+}
+
+// relayRatioCall is one ratio the screen asked to have recorded.
+type relayRatioCall struct {
+	nodes   []string
+	percent int
+}
+
+// stubRelayRatios seeds the ratio registry the screen reads and records every
+// ratio it applies instead of converging a fleet on it.
+func stubRelayRatios(t *testing.T, ratios relaylinks.TrafficRatios) *[]relayRatioCall {
+	t.Helper()
+	calls := &[]relayRatioCall{}
+	originalLoad, originalApply := relayLoadRatios, relayApplyRatio
+	relayLoadRatios = func(paths.Layout) (relaylinks.TrafficRatios, error) { return ratios, nil }
+	relayApplyRatio = func(_ context.Context, _ paths.Layout, nodes []string, percent int, _ io.Writer, _ func(deploy.Event)) error {
+		*calls = append(*calls, relayRatioCall{nodes: nodes, percent: percent})
+		return nil
+	}
+	t.Cleanup(func() { relayLoadRatios, relayApplyRatio = originalLoad, originalApply })
+	return calls
+}
+
+func selectRelayAction(t *testing.T, rm *relayManager, action relayAction) {
+	t.Helper()
+	rm.cursor = rm.actionCursor(action)
+	rm.Update(keyEnterMsg)
+}
+
+func typeRelayText(rm *relayManager, text string) {
+	for _, r := range text {
+		rm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+}
+
+var keySpaceMsg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+
+func TestRelayRatioFlowRecordsTheRatioForEveryTickedNode(t *testing.T) {
+	stubRelayState(t,
+		[]relaylinks.Link{{LandingID: relaylinks.HubNodeID, RelayID: "aa11", Forwards: []relaylinks.Forward{
+			{Protocol: config.ProtocolHysteria2, Network: "udp", RelayPort: 34568},
+		}}},
+		[]hubctl.RelayEndpoint{
+			relayEndpoint(relaylinks.HubNodeID, "HUB", "hub.example.com", 9443),
+			relayEndpoint("aa11", "tokyo", "tokyo.example.com", 41234),
+			relayEndpoint("bb22", "osaka", "osaka.example.com", 42234),
+		})
+	calls := stubRelayRatios(t, relaylinks.TrafficRatios{"aa11": 90})
+	rm := newRelayManager()
+	rm.setSize(120, 40)
+
+	// Only a ratio that differs from the default earns a row on the menu.
+	menu := rm.View()
+	if !strings.Contains(menu, "relays up to 90% of its traffic limit") || strings.Contains(menu, "100%") {
+		t.Fatalf("the menu should show tokyo's ratio and nobody else's:\n%s", menu)
+	}
+
+	selectRelayAction(t, rm, relayActionRatio)
+	if rm.phase != relayPhaseRatio {
+		t.Fatalf("phase = %v, want the ratio form (%s)", rm.phase, rm.fieldErr)
+	}
+	picker := rm.View()
+	for _, want := range []string{"HUB · via tokyo · 100%", "tokyo · relays 1 node · 90%", "osaka · 100%"} {
+		if !strings.Contains(picker, want) {
+			t.Fatalf("the node list should read %q:\n%s", want, picker)
+		}
+	}
+
+	// Nothing starts ticked, and an empty selection is refused.
+	rm.Update(keyEnterMsg)
+	if rm.phase != relayPhaseRatio || !strings.Contains(rm.View(), "tick at least one node") {
+		t.Fatalf("an empty selection should be refused:\n%s", rm.View())
+	}
+	rm.Update(keyDownMsg)
+	rm.Update(keySpaceMsg) // tokyo
+	rm.Update(keyDownMsg)
+	rm.Update(keySpaceMsg) // osaka
+	rm.Update(keyEnterMsg)
+
+	// The first ticked node's ratio is what the field offers back.
+	if view := rm.View(); !strings.Contains(view, "default: 90") {
+		t.Fatalf("the ratio field should offer tokyo's current ratio:\n%s", view)
+	}
+	typeRelayText(rm, "150")
+	rm.Update(keyEnterMsg)
+	if rm.phase != relayPhaseRatio || !strings.Contains(rm.View(), "between 1 and 100") {
+		t.Fatalf("a ratio over 100 should be refused:\n%s", rm.View())
+	}
+	for range 3 {
+		rm.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	}
+	typeRelayText(rm, "75%")
+	rm.Update(keyEnterMsg)
+	if rm.phase != relayPhaseConfirm {
+		t.Fatalf("phase = %v, want the confirm screen:\n%s", rm.phase, rm.View())
+	}
+	confirm := rm.View()
+	for _, want := range []string{"75%", "tokyo", "was 90%", "osaka", "was 100%"} {
+		if !strings.Contains(confirm, want) {
+			t.Fatalf("the confirm screen should show %q:\n%s", want, confirm)
+		}
+	}
+
+	rm.Update(keyEnterMsg)
+	waitForRelayRun(t, rm)
+	if len(*calls) != 1 || (*calls)[0].percent != 75 || strings.Join((*calls)[0].nodes, ",") != "aa11,bb22" {
+		t.Fatalf("calls = %#v", *calls)
+	}
+	rm.Update(keyEnterMsg)
+	if rm.phase != relayPhaseDone || !strings.Contains(rm.View(), "Relay traffic ratio updated") {
+		t.Fatalf("the done screen should say the ratio was updated:\n%s", rm.View())
+	}
+}
+
+// Enter on an untouched ratio field keeps the node's current ratio, so opening
+// the form to look is not an edit.
+func TestRelayRatioFormKeepsTheCurrentRatioWhenLeftBlank(t *testing.T) {
+	stubRelayState(t, nil, []hubctl.RelayEndpoint{
+		relayEndpoint(relaylinks.HubNodeID, "HUB", "hub.example.com", 9443),
+	})
+	calls := stubRelayRatios(t, relaylinks.TrafficRatios{relaylinks.HubNodeID: 60})
+	rm := newRelayManager()
+	rm.setSize(120, 40)
+
+	selectRelayAction(t, rm, relayActionRatio)
+	rm.Update(keySpaceMsg)
+	rm.Update(keyEnterMsg)
+	rm.Update(keyEnterMsg)
+	if rm.phase != relayPhaseConfirm || rm.ratioPercent != 60 {
+		t.Fatalf("phase = %v percent = %d (%s)", rm.phase, rm.ratioPercent, rm.View())
+	}
+	rm.Update(keyEnterMsg)
+	waitForRelayRun(t, rm)
+	if len(*calls) != 1 || (*calls)[0].percent != 60 || strings.Join((*calls)[0].nodes, ",") != relaylinks.HubNodeID {
+		t.Fatalf("calls = %#v", *calls)
+	}
 }

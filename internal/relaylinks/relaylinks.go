@@ -146,7 +146,8 @@ func Remove(layout paths.Layout, landingID string) error {
 // called when a node leaves the fleet so a later node cannot inherit a relay
 // through a recycled ID, and so no link ever names a node that is gone. The
 // relays that lose a landing node are returned, since each of them still has
-// forwarding rules installed that the caller has to withdraw.
+// forwarding rules installed that the caller has to withdraw. The node's relay
+// traffic ratio is forgotten with it.
 func DropNode(layout paths.Layout, nodeID string) ([]string, error) {
 	nodeID = normalize(nodeID)
 	if nodeID == "" {
@@ -174,6 +175,10 @@ func DropNode(layout paths.Layout, nodeID string) ([]string, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The ratio goes with the node for the same reason its links do.
+	if err := dropTrafficRatio(layout, nodeID); err != nil {
+		return orphaned, err
 	}
 	return orphaned, nil
 }

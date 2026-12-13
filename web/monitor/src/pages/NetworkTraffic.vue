@@ -3,7 +3,7 @@ import { ref, computed } from "vue";
 import SourceCard from "../components/SourceCard.vue";
 import TrendModal from "../components/TrendModal.vue";
 import MetricTrendModal from "../components/MetricTrendModal.vue";
-import { formatBytes, percentFor, percentText, tone, barStyle, isLimited, packagePercent } from "../utils";
+import { formatBytes, percentFor, percentText, tone, barStyle, isLimited, packagePercent, relayCutoffFor } from "../utils";
 import type { Summary, SourceSummary, MetricDef } from "../types";
 
 const props = defineProps<{ summary: Summary | null; error: string }>();
@@ -137,6 +137,7 @@ const availableDetail = computed(() => {
       v-for="source in sources"
       :key="source.id || source.name"
       :source="source"
+      :relayCutoff="relayCutoffFor(summary?.relayTopology, source.id || source.name)"
       @click="modalSource = source"
     />
   </section>

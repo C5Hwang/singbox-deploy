@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import RelayCutoffChip from "../components/RelayCutoffChip.vue";
 import RelayTrendModal from "../components/RelayTrendModal.vue";
 import { fetchLatency } from "../api";
 import { LATENCY_DEAD, LATENCY_MISSING, LATENCY_STEPS, LOSS_CLEAR, LOSS_CRITICAL, LOSS_WARNING } from "../latencyScale";
@@ -13,6 +14,7 @@ import {
   type RelayLink,
   type Summary,
 } from "../types";
+import { relayCutoffFor, relayCutoffReached } from "../utils";
 
 // One card per relay: the pairs it forwards, with the latency it measures to
 // each landing node. The probe runs on the relay itself, so this is the route
@@ -187,6 +189,20 @@ function pair(node: RelayNode, id: string, name: string, target: PingTarget | un
   };
 }
 
+// The relay's cutoff, and whether its own usage has reached it. The usage comes
+// from the same summary the traffic page draws, so the two pages cannot tell
+// different stories about one node; a relay the summary has no figures for is
+// shown its cutoff without a verdict.
+function cutoff(node: RelayNode): number | null {
+  return relayCutoffFor(props.summary?.relayTopology, node.key);
+}
+
+function cutoffReached(node: RelayNode): boolean {
+  const limit = cutoff(node);
+  const source = (props.summary?.sources ?? []).find((s) => sourceKey(s) === node.key);
+  return limit !== null && source !== undefined && relayCutoffReached(source, limit);
+}
+
 function median(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -297,7 +313,10 @@ function statusLabel(node: RelayNode): string {
             <h2 class="node-name">{{ node.name }}</h2>
             <!-- The rows below already say which landing answered and which is
                  stood down; the tally stays on the dot as its tooltip. -->
-            <p class="node-meta"><span>{{ pairCount(node) }}</span></p>
+            <p class="node-meta">
+              <span>{{ pairCount(node) }}</span>
+              <RelayCutoffChip v-if="cutoff(node) !== null" :cutoff="cutoff(node)!" :reached="cutoffReached(node)" />
+            </p>
           </div>
         </div>
         <p class="node-latency" :style="{ color: msColor(medianLatency(node)) }">{{ msText(medianLatency(node)) }}</p>

@@ -92,6 +92,30 @@ export function peakPercent(source: {
   return Math.max(...configured);
 }
 
+// relayCutoffFor is the relay cutoff of one dashboard source: the share of its
+// quota it may use before it stops relaying for other nodes. It is null for a
+// node that relays for nobody, and for a hub that did not report one, so a card
+// only says anything about relaying when there is a relay to speak of.
+export function relayCutoffFor(
+  topology: { relay: string; trafficRatio?: number }[] | undefined,
+  sourceKey: string,
+): number | null {
+  const link = (topology ?? []).find((l) => l.relay === sourceKey && (l.trafficRatio ?? 0) > 0);
+  return link ? Math.min(100, link.trafficRatio!) : null;
+}
+
+// relayCutoffReached mirrors the hub's own test: any quota that has a limit
+// and has used at least `cutoff` percent of it. It is compared as a product so
+// a share that sits exactly on the cutoff reads the same way on both sides.
+export function relayCutoffReached(source: Parameters<typeof peakPercent>[0], cutoff: number): boolean {
+  const reached = (used: number, limit: number) => limit > 0 && used * 100 >= limit * cutoff;
+  return (
+    reached(source.inUsedBytes, source.inLimitBytes) ||
+    reached(source.outUsedBytes, source.outLimitBytes) ||
+    reached(source.totalUsedBytes, source.totalLimitBytes)
+  );
+}
+
 export function isLimited(source: Parameters<typeof peakPercent>[0]): boolean {
   const peak = peakPercent(source);
   return peak !== null && peak >= 100;

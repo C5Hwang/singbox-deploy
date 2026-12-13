@@ -175,13 +175,21 @@ func spokeProtocolPort(n nodes.Node, protocol config.Protocol) int {
 // its sing-box, so forwarding to it would spend the relay's allowance on
 // connections that die at the far end. It comes back at the landing node's
 // cycle reset, which the reconcile pass notices.
+//
+// A relay that has reached its relay traffic ratio owes nothing at all, so its
+// job is empty and applying it withdraws the ruleset. The job returns on its
+// own once the share used drops back under the ratio — at the cycle reset, or
+// as soon as a traffic package raises the limit it is measured against.
 func (c *Controller) RelayConfigFor(relayNodeID string, links []relaylinks.Link, endpoints []RelayEndpoint) (relay.Config, error) {
 	c.defaults()
 	// An unreadable snapshot means "no evidence anything is spent", which is
 	// the same benefit of the doubt the publication side gives.
-	available, err := c.RelayAvailable()
+	standing, err := c.RelayStanding()
 	if err != nil {
-		available = func(string) bool { return true }
+		standing = RelayStanding{}
+	}
+	if standing.Capped(relayNodeID) {
+		return relay.Config{}, nil
 	}
 	var cfg relay.Config
 	for _, link := range relaylinks.ServedBy(links, relayNodeID) {
@@ -192,7 +200,7 @@ func (c *Controller) RelayConfigFor(relayNodeID string, links []relaylinks.Link,
 		if landing.Domain == "" {
 			return relay.Config{}, fmt.Errorf("landing node %s has no domain to forward to", landing.Name)
 		}
-		if !available(link.LandingID) {
+		if !standing.Serving(link.LandingID) {
 			continue
 		}
 		forwards := make([]relay.Forward, 0, len(link.Forwards))
@@ -279,26 +287,29 @@ func (c *Controller) RelayTopology() ([]monitor.RelayLink, error) {
 	}
 	// An unreadable snapshot means "no evidence anything is spent", the same
 	// benefit of the doubt the ruleset and the publication give.
-	available, err := c.RelayAvailable()
+	standing, err := c.RelayStanding()
 	if err != nil {
-		available = func(string) bool { return true }
+		standing = RelayStanding{}
 	}
 	out := make([]monitor.RelayLink, 0, len(links))
 	for _, link := range links {
 		landing, known := RelayEndpointByID(endpoints, link.LandingID)
 		entry := monitor.RelayLink{
-			Relay:      MonitorSourceID(link.RelayID),
-			Landing:    link.LandingID,
-			Name:       landing.Name,
-			Forwarding: true,
+			Relay:        MonitorSourceID(link.RelayID),
+			Landing:      link.LandingID,
+			Name:         landing.Name,
+			Forwarding:   true,
+			TrafficRatio: standing.TrafficRatio(link.RelayID),
 		}
 		switch {
 		case !known:
 			entry.Reason = "landing node is no longer in the fleet"
-		case !available(link.LandingID):
+		case !standing.Serving(link.LandingID):
 			entry.Reason = "landing node is out of quota"
-		case !available(link.RelayID):
+		case !standing.Serving(link.RelayID):
 			entry.Reason = "relay is out of quota"
+		case standing.Capped(link.RelayID):
+			entry.Reason = fmt.Sprintf("relay reached its %d%% relay traffic ratio", entry.TrafficRatio)
 		case strings.TrimSpace(landing.Domain) == "":
 			entry.Reason = "landing node has no address to forward to"
 		case !servesAny(landing, link.Forwards):
@@ -374,18 +385,20 @@ func (c *Controller) ApplyRelay(ctx context.Context, relayNodeID string, cfg rel
 }
 
 // RelayRewrites returns, per landing node ID, the endpoint rewrite that
-// redirects that node's published address to the relay fronting it. available
-// reports whether a node still has traffic to spend; a landing node whose relay
-// is not available is left out, so its own address is published again. A nil
-// predicate treats every installed relay as available.
+// redirects that node's published address to the relay fronting it. standing
+// reports whether a link can forward right now; a landing node whose link
+// cannot is left out, so its own address is published again. A nil predicate
+// treats every installed relay as standing.
 //
-// A landing node that is itself out of quota is also left out. It is off the
-// air either way, and pointing its clients at the relay would only spend the
-// relay's allowance carrying them to a stopped sing-box.
+// RelayStanding.Standing is the predicate the hub uses. It stands a link down
+// when its relay is out of quota or has reached its relay traffic ratio, and
+// when the landing node is itself out of quota: that node is off the air either
+// way, and pointing its clients at the relay would only spend the relay's
+// allowance carrying them to a stopped sing-box.
 //
 // A relay that is not installed is never used: its ruleset cannot be there, so
 // publishing its address would black-hole the landing node.
-func RelayRewrites(links []relaylinks.Link, endpoints []RelayEndpoint, available func(relayID string) bool) map[string]subscription.EndpointRewrite {
+func RelayRewrites(links []relaylinks.Link, endpoints []RelayEndpoint, standing func(link relaylinks.Link) bool) map[string]subscription.EndpointRewrite {
 	rewrites := make(map[string]subscription.EndpointRewrite, len(links))
 	for _, link := range links {
 		landing, ok := RelayEndpointByID(endpoints, link.LandingID)
@@ -396,7 +409,7 @@ func RelayRewrites(links []relaylinks.Link, endpoints []RelayEndpoint, available
 		if !ok || !relayNode.Installed || relayNode.Domain == "" {
 			continue
 		}
-		if available != nil && (!available(link.RelayID) || !available(link.LandingID)) {
+		if standing != nil && !standing(link) {
 			continue
 		}
 		// The landing node's own port is read from its current state, so a

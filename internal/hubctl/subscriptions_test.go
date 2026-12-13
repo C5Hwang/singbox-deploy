@@ -26,6 +26,9 @@ type subHandler struct {
 	// test tells "the hub left this node's data plane alone" from "the hub
 	// reinstalled it".
 	relayPushes atomic.Int64
+	// lastRelay is the most recent job pushed, so a test can tell a reinstall
+	// from the empty job that withdraws the forwarding.
+	lastRelay atomic.Pointer[nodeapi.RelayRequest]
 }
 
 func (h *subHandler) Health() nodeapi.HealthResponse { return nodeapi.HealthResponse{OK: true} }
@@ -39,8 +42,9 @@ func (h *subHandler) Uninstall(context.Context, nodeapi.UninstallRequest, io.Wri
 
 // A real agent installs relay forwarding as well as serving subscriptions, and
 // the reconcile pass pushes both.
-func (h *subHandler) ApplyRelay(context.Context, nodeapi.RelayRequest, io.Writer) error {
+func (h *subHandler) ApplyRelay(_ context.Context, req nodeapi.RelayRequest, _ io.Writer) error {
 	h.relayPushes.Add(1)
+	h.lastRelay.Store(&req)
 	return nil
 }
 

@@ -188,6 +188,12 @@ export interface RelayLink {
   // reason says why a link is not forwarding — most often that one end has run
   // out of traffic for the cycle.
   reason?: string;
+  // trafficRatio is the relay's cutoff: the percentage of its quota — the
+  // fullest of inbound, outbound and total — it may use before the hub stands
+  // its links down and its landing nodes are reached directly again. It is the
+  // relay's own setting, repeated on every link it carries. A hub built before
+  // the ratio existed leaves it out.
+  trafficRatio?: number;
 }
 
 // avgMs is null when every probe was lost, which draws as a gap rather than as

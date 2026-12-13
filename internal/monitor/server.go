@@ -258,7 +258,8 @@ type summary struct {
 // link is forwarding at this moment.
 //
 // A link is reported whether or not it is standing. The hub stands one down as
-// soon as either end runs out of traffic, and withdrawing the forwarding rules
+// soon as either end runs out of traffic, or its relay reaches its relay
+// traffic ratio, and withdrawing the forwarding rules
 // takes the relay's probe of that landing node with them; reporting the link
 // anyway is what lets the page keep the row and say why it stopped reading,
 // rather than losing a landing node with no explanation at all.
@@ -275,6 +276,14 @@ type RelayLink struct {
 	Forwarding bool `json:"forwarding"`
 	// Reason says why a link is not forwarding, in the words the page shows.
 	Reason string `json:"reason,omitempty"`
+	// TrafficRatio is the relay's relay traffic ratio: the percentage of its
+	// quota the relay may use up — the fullest of inbound, outbound and total —
+	// before the hub stands its links down and its landing nodes go back to
+	// their own addresses. It is a fact about the relay, repeated on each of
+	// its links so the page that draws the links needs nothing else to show it.
+	// Zero means the sender did not say, which is every hub built before the
+	// ratio existed.
+	TrafficRatio int `json:"trafficRatio,omitempty"`
 }
 
 // SourceSummary is one traffic source shown by the monitor UI.

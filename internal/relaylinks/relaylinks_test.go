@@ -273,3 +273,85 @@ func TestMalformedForwardRecordsAreDropped(t *testing.T) {
 		t.Fatalf("Load = %#v", list)
 	}
 }
+
+// Nothing on disk is the default: an installation upgraded from before the
+// ratio existed has no registry, and every node in it relays until its quota is
+// spent, exactly as it did.
+func TestTrafficRatioDefaultsWhenNothingIsRecorded(t *testing.T) {
+	layout := paths.LayoutForRoot(t.TempDir())
+	ratios, err := relaylinks.LoadTrafficRatios(layout)
+	if err != nil {
+		t.Fatalf("LoadTrafficRatios on a fresh layout: %v", err)
+	}
+	if len(ratios) != 0 || ratios.For("aa11") != relaylinks.DefaultTrafficRatio || ratios.For(relaylinks.HubNodeID) != 100 {
+		t.Fatalf("ratios = %#v, want every node at the default", ratios)
+	}
+	var none relaylinks.TrafficRatios
+	if none.For("aa11") != relaylinks.DefaultTrafficRatio {
+		t.Fatal("a nil registry must answer the default")
+	}
+}
+
+func TestSetTrafficRatioStoresOnlyNonDefaultRatios(t *testing.T) {
+	layout := paths.LayoutForRoot(t.TempDir())
+	if err := relaylinks.SetTrafficRatio(layout, []string{" AA11 ", "bb22", "aa11"}, 80); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	if err := relaylinks.SetTrafficRatio(layout, []string{relaylinks.HubNodeID}, 55); err != nil {
+		t.Fatalf("SetTrafficRatio hub: %v", err)
+	}
+	ratios, err := relaylinks.LoadTrafficRatios(layout)
+	if err != nil {
+		t.Fatalf("LoadTrafficRatios: %v", err)
+	}
+	if len(ratios) != 3 || ratios.For("aa11") != 80 || ratios.For("BB22") != 80 || ratios.For("hub") != 55 {
+		t.Fatalf("ratios = %#v", ratios)
+	}
+
+	// Replacing one node's ratio leaves the others, and setting the default
+	// removes the entry instead of recording it.
+	if err := relaylinks.SetTrafficRatio(layout, []string{"bb22"}, 60); err != nil {
+		t.Fatalf("SetTrafficRatio replace: %v", err)
+	}
+	if err := relaylinks.SetTrafficRatio(layout, []string{"aa11"}, relaylinks.DefaultTrafficRatio); err != nil {
+		t.Fatalf("SetTrafficRatio default: %v", err)
+	}
+	ratios, err = relaylinks.LoadTrafficRatios(layout)
+	if err != nil {
+		t.Fatalf("LoadTrafficRatios: %v", err)
+	}
+	if _, stored := ratios["aa11"]; stored || len(ratios) != 2 || ratios.For("aa11") != 100 || ratios.For("bb22") != 60 || ratios.For("hub") != 55 {
+		t.Fatalf("ratios = %#v", ratios)
+	}
+}
+
+func TestSetTrafficRatioRefusesAnUnusableRatio(t *testing.T) {
+	layout := paths.LayoutForRoot(t.TempDir())
+	for _, percent := range []int{-5, 0, 101} {
+		if err := relaylinks.SetTrafficRatio(layout, []string{"aa11"}, percent); err == nil {
+			t.Fatalf("a ratio of %d should be refused", percent)
+		}
+	}
+	if err := relaylinks.SetTrafficRatio(layout, []string{" ", ""}, 80); err == nil {
+		t.Fatal("a ratio for no node should be refused")
+	}
+}
+
+// A node that leaves the fleet takes its ratio with it, so a later node cannot
+// inherit one through a recycled ID.
+func TestDropNodeForgetsItsTrafficRatio(t *testing.T) {
+	layout := paths.LayoutForRoot(t.TempDir())
+	if err := relaylinks.SetTrafficRatio(layout, []string{"aa11", "bb22"}, 70); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	if _, err := relaylinks.DropNode(layout, "aa11"); err != nil {
+		t.Fatalf("DropNode: %v", err)
+	}
+	ratios, err := relaylinks.LoadTrafficRatios(layout)
+	if err != nil {
+		t.Fatalf("LoadTrafficRatios: %v", err)
+	}
+	if ratios.For("aa11") != relaylinks.DefaultTrafficRatio || ratios.For("bb22") != 70 {
+		t.Fatalf("ratios = %#v, want only the dropped node back at the default", ratios)
+	}
+}

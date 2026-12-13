@@ -1,13 +1,38 @@
 <script setup lang="ts">
 import type { SourceSummary, UsageRow } from "../types";
 import StampChip from "./StampChip.vue";
-import { formatBytes, percentFor, percentText, barStyle, peakPercent, packagePercent } from "../utils";
+import RelayCutoffChip from "./RelayCutoffChip.vue";
+import { formatBytes, percentFor, percentText, barStyle, peakPercent, packagePercent, relayCutoffReached } from "../utils";
 
-defineProps<{ source: SourceSummary }>();
+const props = defineProps<{
+  source: SourceSummary;
+  // relayCutoff is the share of its quota this node may use before it stops
+  // relaying for others. It is given only for a node that relays.
+  relayCutoff?: number | null;
+}>();
 defineEmits<{ click: [] }>();
 
 // Matches the r=34 circles in the ring SVG below.
 const RING_C = 2 * Math.PI * 34;
+
+// A cutoff of 100 is the quota itself, which the end of every bar already
+// marks, so only a lower one splits the ring and the bars.
+function cutoffMark(): number | null {
+  const cutoff = props.relayCutoff;
+  return cutoff != null && cutoff > 0 && cutoff < 100 ? cutoff : null;
+}
+
+// The split is drawn by the stylesheet from one custom property, so the ring
+// and every bar break at the same share without any geometry here.
+function cutStyle(): Record<string, string> {
+  const cutoff = cutoffMark();
+  return cutoff === null ? {} : { "--cut": String(cutoff) };
+}
+
+function cutTitle(base: string): string {
+  const cutoff = cutoffMark();
+  return cutoff === null ? base : `${base}. The break marks its relay traffic ratio, ${cutoff}%.`;
+}
 
 function rowsForSource(source: SourceSummary): UsageRow[] {
   return [
@@ -88,6 +113,11 @@ function ringOffset(percent: number | null): number {
           <p class="node-meta">
             <span>{{ source.id }}</span>
             <StampChip v-if="source.resetTime" kind="reset" :at="source.resetTime" />
+            <RelayCutoffChip
+              v-if="relayCutoff != null"
+              :cutoff="relayCutoff"
+              :reached="relayCutoffReached(source, relayCutoff)"
+            />
           </p>
         </div>
       </div>
@@ -99,9 +129,13 @@ function ringOffset(percent: number | null): number {
     </div>
 
     <div class="tc-body">
-      <div class="gauge" title="The fullest of this node's quotas">
+      <div class="gauge" :title="cutTitle('The fullest of this node\'s quotas')">
         <div class="ring-wrap">
-          <svg class="ring" viewBox="0 0 80 80">
+          <svg
+            class="ring" viewBox="0 0 80 80"
+            :class="{ cut: cutoffMark() !== null && peakPercent(source) !== null }"
+            :style="cutStyle()"
+          >
             <circle class="ring-bg" cx="40" cy="40" r="34" />
             <circle
               class="ring-fg"
@@ -133,8 +167,9 @@ function ringOffset(percent: number | null): number {
           <div class="percent" :class="percentClass(item.percent)">{{ percentText(item.percent) }}</div>
           <div
             class="progress"
-            :class="{ empty: item.percent === null, packaged: rowPackage(item.row) > 0 }"
-            :style="barStyle(item.percent, rowColor(item.row, item.percent), packagePercent(item.row.limit, rowPackage(item.row)))"
+            :class="{ empty: item.percent === null, packaged: rowPackage(item.row) > 0, cut: cutoffMark() !== null && item.percent !== null }"
+            :style="{ ...barStyle(item.percent, rowColor(item.row, item.percent), packagePercent(item.row.limit, rowPackage(item.row))), ...cutStyle() }"
+            :title="cutoffMark() !== null && item.percent !== null ? cutTitle(`${item.row.label} quota`) : undefined"
           ></div>
         </div>
       </div>

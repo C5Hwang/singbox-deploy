@@ -816,6 +816,24 @@ button, input { font-family: inherit; }
   );
   pointer-events: none;
 }
+/* A relay's cutoff splits the quota it is measured against in two: the share
+   this node may spend carrying other nodes' clients, and the rest, which it
+   keeps for its own. The bar is cut at that share and the stretch after it is
+   drawn paler — fill, track and package hatch alike — so the boundary reads
+   whether usage has reached it or not. It is a mask rather than a mark, so the
+   break shows whatever the card behind it looks like and nothing is laid over
+   the bar that the rest of the page would not draw. */
+.progress.cut, .ring.cut { --cut-gap: 1.5px; --cut-rest: 0.5; }
+.progress.cut {
+  -webkit-mask-image: linear-gradient(90deg,
+    #000 calc(var(--cut) * 1% - var(--cut-gap)),
+    transparent calc(var(--cut) * 1% - var(--cut-gap)) calc(var(--cut) * 1% + var(--cut-gap)),
+    rgb(0 0 0 / var(--cut-rest)) calc(var(--cut) * 1% + var(--cut-gap)));
+  mask-image: linear-gradient(90deg,
+    #000 calc(var(--cut) * 1% - var(--cut-gap)),
+    transparent calc(var(--cut) * 1% - var(--cut-gap)) calc(var(--cut) * 1% + var(--cut-gap)),
+    rgb(0 0 0 / var(--cut-rest)) calc(var(--cut) * 1% + var(--cut-gap)));
+}
 .pkg-chip {
   display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
   padding: 1px 6px 1px 4px; border-radius: 999px;
@@ -875,6 +893,23 @@ button, input { font-family: inherit; }
   animation: ringIn 1s var(--ease) both;
 }
 @keyframes ringIn { from { stroke-dashoffset: 213.63; } }
+/* The same split on the ring. The stroke starts on the ring's own positive x
+   axis, which is where this gradient is turned to start, so the break lands at
+   the share of the turn the stroke covers on reaching the cutoff. The last
+   sliver before the start is left at full strength: the stroke's round cap
+   reaches back into it, and half a cap drawn pale would read as a flaw. */
+.ring.cut {
+  -webkit-mask-image: conic-gradient(from 90deg,
+    #000 calc(var(--cut) * 1% - 0.75%),
+    transparent calc(var(--cut) * 1% - 0.75%) calc(var(--cut) * 1% + 0.75%),
+    rgb(0 0 0 / var(--cut-rest)) calc(var(--cut) * 1% + 0.75%) 98%,
+    #000 98%);
+  mask-image: conic-gradient(from 90deg,
+    #000 calc(var(--cut) * 1% - 0.75%),
+    transparent calc(var(--cut) * 1% - 0.75%) calc(var(--cut) * 1% + 0.75%),
+    rgb(0 0 0 / var(--cut-rest)) calc(var(--cut) * 1% + 0.75%) 98%,
+    #000 98%);
+}
 .ring-value {
   position: absolute; inset: 0; display: grid; place-items: center;
   font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text-strong);

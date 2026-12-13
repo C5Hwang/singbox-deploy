@@ -3,14 +3,17 @@ package hubctl
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/C5Hwang/singbox-deploy/internal/config"
 	"github.com/C5Hwang/singbox-deploy/internal/deploy"
 	"github.com/C5Hwang/singbox-deploy/internal/monitor"
 	"github.com/C5Hwang/singbox-deploy/internal/nodes"
 	"github.com/C5Hwang/singbox-deploy/internal/paths"
+	"github.com/C5Hwang/singbox-deploy/internal/relay"
 	"github.com/C5Hwang/singbox-deploy/internal/relaylinks"
 )
 
@@ -43,26 +46,102 @@ func TestSourceQuotaExhaustedChecksEachDirection(t *testing.T) {
 	}
 }
 
-func TestRelayAvailableTreatsUnknownNodesAsUsable(t *testing.T) {
+func TestRelayStandingTreatsUnknownNodesAsUsable(t *testing.T) {
 	layout, _ := relayTestHub(t)
 	writeSpokeUsage(t, layout,
-		monitor.SourceSummary{ID: "aa11", TotalLimitBytes: 100, TotalRemainingBytes: 0},
-		monitor.SourceSummary{ID: "bb22", TotalLimitBytes: 100, TotalRemainingBytes: 40},
+		monitor.SourceSummary{ID: "aa11", TotalLimitBytes: 100, TotalUsedBytes: 100, TotalRemainingBytes: 0},
+		monitor.SourceSummary{ID: "bb22", TotalLimitBytes: 100, TotalUsedBytes: 60, TotalRemainingBytes: 40},
 	)
-	available, err := (&Controller{Layout: layout}).RelayAvailable()
+	standing, err := (&Controller{Layout: layout}).RelayStanding()
 	if err != nil {
-		t.Fatalf("RelayAvailable: %v", err)
+		t.Fatalf("RelayStanding: %v", err)
 	}
-	if available("aa11") {
-		t.Fatal("a spoke with nothing left must not carry relayed traffic")
+	if standing.Serving("aa11") || standing.Relaying("aa11") {
+		t.Fatal("a spoke with nothing left must neither serve nor carry relayed traffic")
 	}
-	if !available("BB22") {
+	if standing.Capped("aa11") {
+		t.Fatal("a spoke that is out of quota is exhausted, not merely capped")
+	}
+	if !standing.Serving("BB22") || !standing.Relaying("BB22") {
 		t.Fatal("a spoke with traffic left should stay available, case-insensitively")
 	}
 	// A node the hub has no figures for is presumed fine: withdrawing a working
 	// relay because its snapshot has not arrived yet would be worse.
-	if !available("cc33") || !available(relaylinks.HubNodeID) {
-		t.Fatal("a node with no usage snapshot should count as available")
+	for _, id := range []string{"cc33", relaylinks.HubNodeID} {
+		if !standing.Serving(id) || !standing.Relaying(id) {
+			t.Fatalf("%s has no usage snapshot and should count as available", id)
+		}
+	}
+}
+
+func TestRatioReachedComparesEachShareExactly(t *testing.T) {
+	cases := map[string]struct {
+		used, limit uint64
+		percent     int
+		want        bool
+	}{
+		"no limit":                {used: 500, limit: 0, percent: 50, want: false},
+		"below":                   {used: 79, limit: 100, percent: 80, want: false},
+		"exactly at":              {used: 80, limit: 100, percent: 80, want: true},
+		"above":                   {used: 95, limit: 100, percent: 80, want: true},
+		"default below the limit": {used: 99, limit: 100, percent: 100, want: false},
+		"default at the limit":    {used: 100, limit: 100, percent: 100, want: true},
+		// 80% of 3 bytes is 2.4, so 2 has not reached it and 3 has.
+		"fractional threshold below": {used: 2, limit: 3, percent: 80, want: false},
+		"fractional threshold above": {used: 3, limit: 3, percent: 80, want: true},
+		// The products overflow 64 bits; the comparison must not wrap.
+		"huge below": {used: 1 << 62, limit: 1 << 63, percent: 51, want: false},
+		"huge above": {used: 1 << 62, limit: 1 << 63, percent: 50, want: true},
+	}
+	for name, tc := range cases {
+		if got := ratioReached(tc.used, tc.limit, tc.percent); got != tc.want {
+			t.Errorf("%s: ratioReached(%d, %d, %d) = %v, want %v", name, tc.used, tc.limit, tc.percent, got, tc.want)
+		}
+	}
+}
+
+// The ratio is measured against the fullest quota, and a node that never had a
+// ratio recorded keeps relaying until its quota is spent — which is what every
+// installation upgraded from before the ratio existed has on disk.
+func TestRelayStandingAppliesTheRelayTrafficRatio(t *testing.T) {
+	layout, _ := relayTestHub(t)
+	if err := relaylinks.SetTrafficRatio(layout, []string{"aa11", "bb22"}, 80); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	writeSpokeUsage(t, layout,
+		// Inbound is the fullest at 85%, though the total is only at 50%.
+		monitor.SourceSummary{
+			ID:           "aa11",
+			InLimitBytes: 100, InUsedBytes: 85, InRemainingBytes: 15,
+			TotalLimitBytes: 400, TotalUsedBytes: 200, TotalRemainingBytes: 200,
+		},
+		monitor.SourceSummary{ID: "bb22", TotalLimitBytes: 100, TotalUsedBytes: 79, TotalRemainingBytes: 21},
+		// No ratio recorded: 95% used is still under the default of 100.
+		monitor.SourceSummary{ID: "cc33", TotalLimitBytes: 100, TotalUsedBytes: 95, TotalRemainingBytes: 5},
+		// A ratio means nothing without a limit to measure it against.
+		monitor.SourceSummary{ID: "dd44", TotalUsedBytes: 1 << 40},
+	)
+	standing, err := (&Controller{Layout: layout}).RelayStanding()
+	if err != nil {
+		t.Fatalf("RelayStanding: %v", err)
+	}
+	if standing.Relaying("aa11") || !standing.Capped("aa11") {
+		t.Fatal("a relay whose fullest quota passed its ratio must stop relaying")
+	}
+	if !standing.Serving("aa11") {
+		t.Fatal("a capped relay still has quota left and keeps serving its own clients")
+	}
+	if !standing.Relaying("bb22") || standing.Capped("bb22") {
+		t.Fatal("a relay under its ratio keeps relaying")
+	}
+	if !standing.Relaying("cc33") || standing.TrafficRatio("cc33") != relaylinks.DefaultTrafficRatio {
+		t.Fatal("a node with no recorded ratio relays until its quota is spent")
+	}
+	if !standing.Relaying("dd44") {
+		t.Fatal("a node with no limit can never reach a share of one")
+	}
+	if got := standing.TrafficRatio("AA11"); got != 80 {
+		t.Fatalf("TrafficRatio = %d, want 80", got)
 	}
 }
 
@@ -392,5 +471,208 @@ func TestReconcileRelayPublicationIsANoOpWithoutLinks(t *testing.T) {
 	}
 	if _, err := os.Stat(f.ctrl.relayPublicationPath()); !os.IsNotExist(err) {
 		t.Fatalf("a fleet with no relay should leave no marker: %v", err)
+	}
+}
+
+// spokeUsage is one spoke's summary at used of limit, with the remaining figure
+// a real monitor would report beside them.
+func spokeUsage(id string, used, limit uint64) monitor.SourceSummary {
+	return monitor.SourceSummary{
+		ID:              id,
+		TotalUsedBytes:  used,
+		TotalLimitBytes: limit, TotalRemainingBytes: monitor.Remaining(limit, used),
+	}
+}
+
+func (f *relayFleet) pushedLandings(t *testing.T) int {
+	t.Helper()
+	req := f.agent.lastRelay.Load()
+	if req == nil {
+		t.Fatal("no relay job was pushed to the spoke")
+	}
+	return len(req.Landings)
+}
+
+// A relay that reaches its relay traffic ratio is still up and serving its own
+// clients, so nothing on the node stops it forwarding: the hub has to push the
+// empty job that does, hand the landing node back its own address, and put both
+// back as soon as a traffic package brings the share used under the ratio.
+func TestReconcileRelayPublicationWithdrawsARelayAtItsTrafficRatio(t *testing.T) {
+	f := newRelayFleet(t)
+	if err := relaylinks.Set(f.hubLayout, relaylinks.Link{
+		LandingID: relaylinks.HubNodeID, RelayID: "aa11",
+		Forwards: []relaylinks.Forward{
+			{Protocol: config.ProtocolHysteria2, Network: "udp", RelayPort: 34568},
+		},
+	}); err != nil {
+		t.Fatalf("Set link: %v", err)
+	}
+	if err := relaylinks.SetTrafficRatio(f.hubLayout, []string{"aa11"}, 80); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	ctx := context.Background()
+	marker := func() string {
+		t.Helper()
+		value, err := f.ctrl.readRelayPublication()
+		if err != nil {
+			t.Fatalf("read marker: %v", err)
+		}
+		return value
+	}
+
+	writeSpokeUsage(t, f.hubLayout, spokeUsage("aa11", 60, 100))
+	if err := f.ctrl.ReconcileRelayPublication(ctx); err != nil {
+		t.Fatalf("first reconcile: %v", err)
+	}
+	if pushes, landings := f.agent.relayPushes.Load(), f.pushedLandings(t); pushes != 1 || landings != 1 {
+		t.Fatalf("a relay under its ratio should be installed once with its landing node, got %d pushes, %d landings", pushes, landings)
+	}
+	if links, _, _ := f.publish(t); !strings.Contains(links, "@spoke.example.com:34568?") {
+		t.Fatalf("the hub should be fronted while the relay is under its ratio:\n%s", links)
+	}
+
+	writeSpokeUsage(t, f.hubLayout, spokeUsage("aa11", 85, 100))
+	if err := f.ctrl.ReconcileRelayPublication(ctx); err != nil {
+		t.Fatalf("reconcile at the ratio: %v", err)
+	}
+	if pushes, landings := f.agent.relayPushes.Load(), f.pushedLandings(t); pushes != 2 || landings != 0 {
+		t.Fatalf("a relay at its ratio must be handed an empty job, got %d pushes, %d landings", pushes, landings)
+	}
+	if got := marker(); got != relaylinks.HubNodeID+"=direct|aa11 at its relay traffic ratio" {
+		t.Fatalf("marker = %q", got)
+	}
+	links, _, _ := f.publish(t)
+	if !strings.Contains(links, "@hub.example.com:9443?") || strings.Contains(links, ":34568") {
+		t.Fatalf("the hub should be published directly once its relay is at the ratio:\n%s", links)
+	}
+
+	// Nothing moved, so the withdrawal is not pushed again on the next tick.
+	if err := f.ctrl.ReconcileRelayPublication(ctx); err != nil {
+		t.Fatalf("idle reconcile: %v", err)
+	}
+	if pushes := f.agent.relayPushes.Load(); pushes != 2 {
+		t.Fatalf("an unchanged topology must not push again, got %d pushes", pushes)
+	}
+
+	// A traffic package raises the limit the share is measured against: 85 of
+	// 150 is back under 80%, so the relay takes its landing node back.
+	writeSpokeUsage(t, f.hubLayout, spokeUsage("aa11", 85, 150))
+	if err := f.ctrl.ReconcileRelayPublication(ctx); err != nil {
+		t.Fatalf("reconcile after the package: %v", err)
+	}
+	if pushes, landings := f.agent.relayPushes.Load(), f.pushedLandings(t); pushes != 3 || landings != 1 {
+		t.Fatalf("a relay back under its ratio should be reinstalled, got %d pushes, %d landings", pushes, landings)
+	}
+	if got := marker(); got != relaylinks.HubNodeID+"=aa11|spoke.example.com|34568>9443" {
+		t.Fatalf("marker = %q", got)
+	}
+	if links, _, _ := f.publish(t); !strings.Contains(links, "@spoke.example.com:34568?") {
+		t.Fatalf("the relay should front the hub again after the package:\n%s", links)
+	}
+}
+
+// A relay that ran out of quota withdrew its own rules and kept its job, so its
+// monitor reinstalls them the moment a package gives it traffic again. When
+// that package is not enough to bring it under its ratio, the hub has to
+// withdraw them — even though the landing node was already published direct and
+// nothing about the published addresses changes.
+func TestReconcileRelayPublicationCapsARelayThatRecoversAboveItsRatio(t *testing.T) {
+	f := newRelayFleet(t)
+	if err := relaylinks.Set(f.hubLayout, relaylinks.Link{
+		LandingID: relaylinks.HubNodeID, RelayID: "aa11",
+		Forwards: []relaylinks.Forward{
+			{Protocol: config.ProtocolHysteria2, Network: "udp", RelayPort: 34568},
+		},
+	}); err != nil {
+		t.Fatalf("Set link: %v", err)
+	}
+	if err := relaylinks.SetTrafficRatio(f.hubLayout, []string{"aa11"}, 80); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	ctx := context.Background()
+
+	writeSpokeUsage(t, f.hubLayout, spokeUsage("aa11", 100, 100))
+	if err := f.ctrl.ReconcileRelayPublication(ctx); err != nil {
+		t.Fatalf("reconcile while exhausted: %v", err)
+	}
+	if pushes := f.agent.relayPushes.Load(); pushes != 0 {
+		t.Fatalf("an exhausted relay withdrew its own rules and must be left alone, got %d pushes", pushes)
+	}
+
+	writeSpokeUsage(t, f.hubLayout, spokeUsage("aa11", 100, 110))
+	if err := f.ctrl.ReconcileRelayPublication(ctx); err != nil {
+		t.Fatalf("reconcile after a small package: %v", err)
+	}
+	if pushes, landings := f.agent.relayPushes.Load(), f.pushedLandings(t); pushes != 1 || landings != 0 {
+		t.Fatalf("a relay back in service but over its ratio must be handed an empty job, got %d pushes, %d landings", pushes, landings)
+	}
+	if links, _, _ := f.publish(t); !strings.Contains(links, "@hub.example.com:9443?") {
+		t.Fatalf("the hub should stay published directly:\n%s", links)
+	}
+}
+
+// The hub relays under the same rule, measured from its own monitor database.
+func TestRelayConfigForIsEmptyOnceTheHubReachesItsTrafficRatio(t *testing.T) {
+	f := newRelayFleet(t)
+	if err := relaylinks.Set(f.hubLayout, relaylinks.Link{
+		LandingID: "aa11", RelayID: relaylinks.HubNodeID,
+		Forwards: []relaylinks.Forward{
+			{Protocol: config.ProtocolHysteria2, Network: "udp", RelayPort: 34568},
+		},
+	}); err != nil {
+		t.Fatalf("Set link: %v", err)
+	}
+	cfg := f.hubCfg
+	cfg.DeployMonitor = true
+	cfg.TrafficTotalLimitBytes = 100
+	cfg.ResetDay, cfg.ResetHour = 1, 0
+	if err := deploy.WriteInstallState(f.hubLayout.StateDir, cfg); err != nil {
+		t.Fatalf("WriteInstallState: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(f.hubLayout.MonitorDB), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store, err := monitor.OpenStore(f.hubLayout.MonitorDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.InsertSample(now.Unix(), "eth0", 50, 20, 50, 20); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	job := func() relay.Config {
+		t.Helper()
+		links, err := relaylinks.Load(f.hubLayout)
+		if err != nil {
+			t.Fatalf("load links: %v", err)
+		}
+		endpoints, err := f.ctrl.RelayEndpoints()
+		if err != nil {
+			t.Fatalf("RelayEndpoints: %v", err)
+		}
+		cfg, err := f.ctrl.RelayConfigFor(relaylinks.HubNodeID, links, endpoints)
+		if err != nil {
+			t.Fatalf("RelayConfigFor: %v", err)
+		}
+		return cfg
+	}
+
+	// 70 of 100 with no ratio recorded: the hub relays until its quota is gone.
+	if cfg := job(); len(cfg.Landings) != 1 {
+		t.Fatalf("a hub under the default ratio should keep its job, got %#v", cfg)
+	}
+	if err := relaylinks.SetTrafficRatio(f.hubLayout, []string{relaylinks.HubNodeID}, 70); err != nil {
+		t.Fatalf("SetTrafficRatio: %v", err)
+	}
+	if cfg := job(); !cfg.Empty() {
+		t.Fatalf("a hub at its ratio owes no forwarding, got %#v", cfg)
+	}
+	if _, err := monitor.AddTrafficPackage(f.hubLayout, 1, 0, now, monitor.TrafficPackage{TotalBytes: 100}); err != nil {
+		t.Fatalf("AddTrafficPackage: %v", err)
+	}
+	if cfg := job(); len(cfg.Landings) != 1 {
+		t.Fatalf("a package that brings the hub under its ratio restores the job, got %#v", cfg)
 	}
 }

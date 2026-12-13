@@ -155,7 +155,8 @@ func (c *Controller) RefreshSubscriptions(ctx context.Context) error {
 
 // relayRewrites resolves the current relay topology into one endpoint rewrite
 // per fronted node. It is read fresh on every refresh, so a relay that was just
-// added, withdrawn, or ran out of quota is reflected in the next publish
+// added, withdrawn, ran out of quota, or reached its relay traffic ratio is
+// reflected in the next publish
 // without any spoke having to be reconfigured.
 func (c *Controller) relayRewrites() (map[string]subscription.EndpointRewrite, error) {
 	links, err := relaylinks.Load(c.Layout)
@@ -169,11 +170,11 @@ func (c *Controller) relayRewrites() (map[string]subscription.EndpointRewrite, e
 	if err != nil {
 		return nil, err
 	}
-	available, err := c.RelayAvailable()
+	standing, err := c.RelayStanding()
 	if err != nil {
 		return nil, err
 	}
-	return RelayRewrites(links, endpoints, available), nil
+	return RelayRewrites(links, endpoints, standing.Standing), nil
 }
 
 // EnsureSubscriptionGroups returns the hub's subscription groups, seeding the
